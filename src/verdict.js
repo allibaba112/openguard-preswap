@@ -26,6 +26,28 @@ export function age(ms) {
   return `${(d / 365).toFixed(1)} years`;
 }
 
+const WEEK_MS = 7 * 864e5;
+
+// Signals that a young pool list is probably incomplete, not a new token.
+// We never invent an age from these; we only refuse to flag the token as new.
+export function looksEstablished(tok, info) {
+  const mcap = num(tok?.market_cap_usd);
+  const liq = num(tok?.total_reserve_in_usd);
+  const holders = num(info?.holders?.count);
+  return Boolean(
+    tok?.coingecko_coin_id
+    || info?.gt_verified
+    || (mcap !== null && mcap >= 10_000_000)
+    || (liq !== null && liq >= 1_000_000)
+    || (holders !== null && holders >= 10_000),
+  );
+}
+
+export function oldestPoolAgeMs(pools) {
+  const ages = (pools || []).map((p) => p.ageMs).filter((x) => x !== null && Number.isFinite(x) && x >= 0);
+  return ages.length ? Math.max(...ages) : null;
+}
+
 // Summarise recent trades into buy/sell volume.
 // A trade is a sell of *this* token when the token is what left the trader's wallet.
 export function summariseTrades(tradesResp, now, mint) {
@@ -148,12 +170,17 @@ export function buildReport({ mint, mintInfo, cg, now = Date.now() }) {
     else if (liq < 100_000) add({ id: "liquidity", sev: "warn", source: "coingecko", title: `Thin liquidity (${usd(liq)})`, text: "Bigger trades will move the price. Keep your swap small." });
     else add({ id: "liquidity", sev: "ok", source: "coingecko", title: `Healthy liquidity (${usd(liq)})`, text: "There's enough money in the pools to buy and sell normal amounts." });
 
-    const ages = pools.map((p) => p.ageMs).filter((x) => x !== null);
-    const oldest = ages.length ? Math.max(...ages) : null;
-    if (oldest !== null) {
+    // Oldest pool we were given is a lower bound, not a complete history.
+    // Volume-sorted or "top" lists often omit early pools, so a young date
+    // on a well-known token is treated as unknown rather than a false flag.
+    const oldest = oldestPoolAgeMs(pools);
+    if (oldest !== null && oldest >= WEEK_MS) {
+      add({ id: "age", sev: "ok", source: "coingecko", title: `Trading for ${age(oldest)}`, text: "It has a track record, which lowers (but doesn't remove) the risk of a quick rug pull." });
+    } else if (oldest !== null && !looksEstablished(tok, info)) {
       if (oldest < 864e5) add({ id: "age", sev: "bad", source: "coingecko", title: `Brand new (${age(oldest)} old)`, text: "It only started trading recently. Most rug pulls happen in a token's first days." });
-      else if (oldest < 7 * 864e5) add({ id: "age", sev: "warn", source: "coingecko", title: `Very young (${age(oldest)} old)`, text: "It has been trading for less than a week, so there's little track record." });
-      else add({ id: "age", sev: "ok", source: "coingecko", title: `Trading for ${age(oldest)}`, text: "It has a track record, which lowers (but doesn't remove) the risk of a quick rug pull." });
+      else add({ id: "age", sev: "warn", source: "coingecko", title: `Very young (${age(oldest)} old)`, text: "It has been trading for less than a week, so there's little track record." });
+    } else {
+      add({ id: "age", sev: "unknown", source: "coingecko", title: "Age unknown", text: "We couldn't find a reliable first-trade date, so we aren't treating this token as new or as established." });
     }
 
     const vol = num(tok.volume_usd?.h24);
