@@ -23,6 +23,8 @@ const MODE_TEXT = {
 let forcedSample = false;
 let samples = [];
 let runId = 0;
+let shownMint = "";
+let shownSample = false;
 
 function mintFromUrl() {
   return (new URLSearchParams(location.search).get("mint") || "").trim();
@@ -34,17 +36,45 @@ function sampleFromUrl() {
   return new URLSearchParams(location.search).get("sample") === "1";
 }
 
-// Keep the address bar in sync with the current check. New checks push a history
-// entry so Back/Forward work; clearing the input uses replaceState, as requested.
-function syncUrl({ mint, sample, push }) {
-  const q = new URLSearchParams();
-  if (mint) q.set("mint", mint);
-  if (sample) q.set("sample", "1");
-  const next = q.toString() ? `${location.pathname}?${q}` : (location.pathname || "/");
-  const current = `${location.pathname}${location.search}`;
-  const state = { mint: mint || "", sample: !!sample };
-  if (push && current !== next) history.pushState(state, "", next);
-  else history.replaceState(state, "", next);
+// Never write the token address into the address bar. Shared ?mint= links are
+// honoured, then immediately cleaned back to / with replaceState.
+function cleanUrl() {
+  const path = location.pathname || "/";
+  if (location.search || location.hash) history.replaceState(null, "", path);
+}
+
+function shareUrl(mint, sample) {
+  const u = new URL(location.pathname || "/", location.origin);
+  u.searchParams.set("mint", mint);
+  if (sample) u.searchParams.set("sample", "1");
+  return u.toString();
+}
+
+async function copyShareLink() {
+  if (!shownMint) return;
+  const url = shareUrl(shownMint, shownSample);
+  const btn = $("copyLink");
+  let ok = false;
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(url); ok = true; }
+  } catch { /* try the fallback below */ }
+  if (!ok) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.className = "clipboard-shim";
+      ta.value = url;
+      ta.readOnly = true;
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand("copy");
+      ta.remove();
+    } catch (e) { console.error(e); }
+  }
+  if (ok && btn) {
+    btn.textContent = "Copied";
+    btn.disabled = true;
+    setTimeout(() => { btn.textContent = "Copy link"; btn.disabled = false; }, 1600);
+  }
 }
 
 function hideResult() {
@@ -61,12 +91,14 @@ function hideResult() {
   $("vsub").textContent = "";
   $("status").hidden = true;
   $("status").innerHTML = "";
+  shownMint = "";
+  shownSample = false;
 }
 
 function clearCheck() {
   runId += 1;
   hideResult();
-  syncUrl({ mint: "", sample: sampleWanted(), push: false });
+  cleanUrl();
 }
 
 async function init() {
@@ -83,19 +115,18 @@ async function init() {
   $("mint").addEventListener("input", () => {
     const v = $("mint").value.trim();
     if (!v) { clearCheck(); return; }
-    if (v !== mintFromUrl()) {
+    if (v !== shownMint) {
       runId += 1;
       hideResult();
     }
   });
-  window.addEventListener("popstate", () => {
-    const mint = mintFromUrl();
-    if (!forcedSample) $("useSample").checked = sampleFromUrl();
-    if (mint) { $("mint").value = mint; run({ fromHistory: true }); }
-    else { $("mint").value = ""; runId += 1; hideResult(); }
-  });
+  const incomingMint = mintFromUrl();
   if (!forcedSample && sampleFromUrl()) $("useSample").checked = true;
-  if (mintFromUrl()) { $("mint").value = mintFromUrl(); run({ fromHistory: true }); }
+  if (incomingMint) {
+    $("mint").value = incomingMint;
+    cleanUrl();
+    run();
+  }
 }
 
 function setPill(mode) {
@@ -107,20 +138,18 @@ function setPill(mode) {
 
 function showStatus(html, err = false) { const s = $("status"); s.innerHTML = html; s.className = `status${err ? " err" : ""}`; s.hidden = false; }
 
-async function run({ fromHistory = false } = {}) {
+async function run() {
   const mint = $("mint").value.trim();
   if (!mint) { clearCheck(); return; }
   if (!MINT_RE.test(mint)) {
     runId += 1;
     hideResult();
     showStatus(esc(MINT_HINT), true);
+    cleanUrl();
     return;
   }
   const sample = sampleWanted();
-  if (!fromHistory) {
-    const alreadyShowing = mintFromUrl() === mint && sampleFromUrl() === !!sample;
-    syncUrl({ mint, sample, push: !alreadyShowing });
-  }
+  cleanUrl();
   const id = ++runId;
   $("go").disabled = true;
   hideResult();
@@ -165,7 +194,7 @@ function render(d) {
   const t = d.token;
   $("tokenrow").innerHTML = `
     ${t.image ? `<img src="${esc(t.image)}" alt="" />` : ""}
-    <div class="tokenrow-meta"><div class="name">${esc(t.name || "Unknown token")} ${t.symbol && t.symbol.toLowerCase() !== (t.name || "").toLowerCase() ? `<span class="muted">${esc(t.symbol)}</span>` : ""}</div><div class="addr">${esc(d.mint)}</div></div>
+    <div class="tokenrow-meta"><div class="name">${esc(t.name || "Unknown token")} ${t.symbol && t.symbol.toLowerCase() !== (t.name || "").toLowerCase() ? `<span class="muted">${esc(t.symbol)}</span>` : ""}</div><div class="addr">${esc(d.mint)} <button type="button" class="copylink" id="copyLink">Copy link</button></div></div>
     <div class="stat"><b>${usd(t.priceUsd)}</b><span>Price</span></div>
     <div class="stat"><b>${usd(t.liquidityUsd)}</b><span>Liquidity</span></div>
     <div class="stat"><b>${usd(t.volume24hUsd)}</b><span>24h volume</span></div>
@@ -190,6 +219,10 @@ function render(d) {
       <tr><th>Supply</th><td>${Number(oc.supply).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td></tr>
       <tr><th>Extensions</th><td>${oc.extensions.length ? esc(oc.extensions.join(", ")) : "None"}</td></tr></table>` : `<p class="muted">Solana RPC was unavailable, so authority checks used CoinGecko's reading.</p>`}
     ${t.gtScore !== null ? `<p class="muted small">GeckoTerminal score: ${Math.round(t.gtScore)}/100${t.gtVerified ? " · verified info" : ""}</p>` : ""}`;
+  shownMint = d.mint;
+  shownSample = d.dataMode === "sample";
+  const copyBtn = $("copyLink");
+  if (copyBtn) copyBtn.addEventListener("click", () => { copyShareLink(); });
   res.hidden = false;
 }
 
