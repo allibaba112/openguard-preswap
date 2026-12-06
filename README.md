@@ -6,7 +6,7 @@ Someone sends you a "hot new token" link. Before you swap, OpenGuard checks who 
 
 It's built for people new to crypto: no wallet connection, no charts, no jargon. It's read-only and never asks you to sign anything.
 
-- **Live demo:** _TODO: add the workers.dev / Pages URL after deploy_
+- **Live demo:** https://openguard-preswap.allibaba112.workers.dev
 - **Demo video (≤ 3 min):** _TODO_
 - **Track:** Long Tail: Consumer Apps with CoinGecko Data (Superteam × CoinGecko API)
 
@@ -43,7 +43,7 @@ CoinGecko's onchain (GeckoTerminal) data drives every market-side reason on the 
 3. **Recent trades in the main pool**: `GET /onchain/networks/solana/pools/{pool}/trades`: buy vs sell volume, used for "heavy selling" warnings.
 4. **With the Analyst plan:** `GET /onchain/networks/solana/tokens/{mint}/trades` (trades across all pools) and `GET /onchain/networks/solana/tokens/{mint}/top_holders` (the actual top 10 holder wallets).
 
-Endpoint-by-endpoint plan requirements are in [docs/ENDPOINTS.md](docs/ENDPOINTS.md). The app works on the free Demo plan (and even keyless). The Analyst plan adds top holders and token-wide trades.
+Endpoint-by-endpoint plan requirements are in [docs/ENDPOINTS.md](docs/ENDPOINTS.md). The app works on the free Demo plan (and even keyless). The Analyst plan adds top holders and token-wide trades. The [live demo](https://openguard-preswap.allibaba112.workers.dev) uses the Analyst plan, so those two endpoints are included in each check.
 
 Attribution ("On-chain market data provided by GeckoTerminal · Powered by CoinGecko API", linked) sits directly under every result, and in the footer of every page, following CoinGecko's attribution guide.
 
