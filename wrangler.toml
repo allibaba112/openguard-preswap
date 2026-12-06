@@ -1,0 +1,19 @@
+# Cloudflare Worker config. No secrets here.
+# Set the key with:  npx wrangler secret put CG_API_KEY
+name = "openguard-preswap"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+# The Worker serves the static frontend in web/ and handles /api/* itself.
+[assets]
+directory = "./web"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[vars]
+# "demo" for a free Demo key, "analyst" for the hackathon Analyst key.
+CG_API_PLAN = "analyst"
+# Set to "true" to serve only the recorded sample data (clearly labelled in the UI).
+MOCK_MODE = "false"
+# Optional: a faster Solana RPC (e.g. Helius). Put a URL with an API key in a secret instead:
+#   npx wrangler secret put SOLANA_RPC_URL
