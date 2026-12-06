@@ -34,8 +34,37 @@ export function cgConfig(env = {}) {
   };
 }
 
-const cache = new Map(); // tiny per-isolate cache, 60s
+const cache = new Map(); // tiny per-isolate cache, 60s. Key is the URL path, never the API key.
 const TTL_MS = 60_000;
+const MAX_CACHE = 200;
+const MAX_UPSTREAM_BYTES = 1_000_000;
+
+async function readJson(res) {
+  const len = Number(res.headers.get("content-length"));
+  if (Number.isFinite(len) && len > MAX_UPSTREAM_BYTES) {
+    const err = new Error("CoinGecko response too large");
+    err.status = 502;
+    throw err;
+  }
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength > MAX_UPSTREAM_BYTES) {
+    const err = new Error("CoinGecko response too large");
+    err.status = 502;
+    throw err;
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(buf));
+  } catch {
+    const err = new Error("CoinGecko response was not JSON");
+    err.status = 502;
+    throw err;
+  }
+}
+
+function remember(url, value) {
+  if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value);
+  cache.set(url, { t: Date.now(), v: value });
+}
 
 async function getJson(cfg, path, fetchImpl) {
   const url = cfg.base + path;
@@ -44,12 +73,13 @@ async function getJson(cfg, path, fetchImpl) {
   const res = await fetchImpl(url, { headers: cfg.headers });
   if (res.status === 404) return { notFound: true };
   if (!res.ok) {
-    const err = new Error(`CoinGecko ${res.status} for ${path}`);
+    // Status only. The message must not include the URL or the key header.
+    const err = new Error("CoinGecko request failed");
     err.status = res.status;
     throw err;
   }
-  const v = await res.json();
-  cache.set(url, { t: Date.now(), v });
+  const v = await readJson(res);
+  remember(url, v);
   return v;
 }
 

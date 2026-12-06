@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0b0d12" />
   <title>OpenGuard Pre-Swap Check</title>
   <meta name="description" content="Paste a Solana token address and get a plain-language verdict before you swap." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='10' fill='%23E8B931'/></svg>" />
@@ -11,7 +12,7 @@
 <body>
   <header class="top">
     <div class="brand"><span class="dot"></span>OpenGuard <span class="muted">Pre-Swap Check</span></div>
-    <div id="mode" class="mode" hidden></div>
+    <div id="mode" class="mode is-pending" role="status" aria-live="polite"></div>
   </header>
 
   <main>
@@ -19,18 +20,22 @@
       <h1>Is this token safe to swap?</h1>
       <p class="lead">Paste a Solana token address. We check who controls it and how it trades, then tell you in plain words.</p>
       <form id="form" autocomplete="off">
-        <input id="mint" name="mint" placeholder="Paste a Solana token address" spellcheck="false" aria-label="Solana token address" aria-describedby="trust" />
+        <input id="mint" name="mint" placeholder="Paste a Solana token address" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Solana token address" aria-describedby="trust" />
         <button type="submit" id="go">Check</button>
       </form>
-      <p class="trust muted small" id="trust">Read-only. No wallet connection, no sign-in, nothing to sign.</p>
+      <p class="trust muted" id="trust">Read-only. No wallet connection, no sign-in, nothing to sign.</p>
       <div class="examples">
         <span class="muted">Try:</span>
-        <div id="chips"></div>
+        <div id="chips">
+          <button type="button" class="chip" data-mint="JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN">Jupiter (JUP)</button>
+          <button type="button" class="chip" data-mint="2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo">PayPal USD (PYUSD)</button>
+          <button type="button" class="chip" data-mint="14qAxqzXKKR7ykd7vdU8sLydotnrePgyttpPSJYsxd4R">Brand-new meme token</button>
+        </div>
         <label class="sampletoggle"><input type="checkbox" id="useSample" /> Use recorded sample data</label>
       </div>
     </section>
 
-    <section id="status" class="status" hidden></section>
+    <section id="status" class="status" role="status" aria-live="polite" hidden></section>
 
     <section id="result" class="result" hidden>
       <div id="sampleBanner" class="samplebanner" hidden></div>

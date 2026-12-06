@@ -19,6 +19,29 @@ export const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 const RETRIES = 2; // 3 attempts per endpoint
 const RETRY_MS = 200;
+const MAX_UPSTREAM_BYTES = 1_000_000;
+
+async function readJson(res) {
+  const len = Number(res.headers.get("content-length"));
+  if (Number.isFinite(len) && len > MAX_UPSTREAM_BYTES) {
+    const err = new Error("Solana RPC response too large");
+    err.status = 502;
+    throw err;
+  }
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength > MAX_UPSTREAM_BYTES) {
+    const err = new Error("Solana RPC response too large");
+    err.status = 502;
+    throw err;
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(buf));
+  } catch {
+    const err = new Error("Solana RPC response was not JSON");
+    err.status = 502;
+    throw err;
+  }
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const retryDelay = (env, attempt) => {
   const raw = env.SOLANA_RPC_RETRY_MS;
@@ -61,9 +84,11 @@ export async function rpcGetMint(mint, env = {}, fetchImpl = fetch) {
           err.status = res.status;
           throw err;
         }
-        const body = await res.json();
+        const body = await readJson(res);
         if (body.error) {
-          const err = new Error(`Solana RPC error: ${body.error.message}`);
+          // Keep the numeric code for fallback decisions. Drop the provider's
+          // message: it can echo the request URL, including an RPC key.
+          const err = new Error("Solana RPC error");
           err.rpcCode = body.error.code;
           throw err;
         }
