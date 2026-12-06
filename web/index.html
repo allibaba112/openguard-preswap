@@ -19,9 +19,10 @@
       <h1>Is this token safe to swap?</h1>
       <p class="lead">Paste a Solana token address. We check who controls it and how it trades, then tell you in plain words.</p>
       <form id="form" autocomplete="off">
-        <input id="mint" name="mint" placeholder="Token address, e.g. JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" spellcheck="false" aria-label="Solana token address" />
+        <input id="mint" name="mint" placeholder="Paste a Solana token address" spellcheck="false" aria-label="Solana token address" aria-describedby="trust" />
         <button type="submit" id="go">Check</button>
       </form>
+      <p class="trust muted small" id="trust">Read-only. No wallet connection, no sign-in, nothing to sign.</p>
       <div class="examples">
         <span class="muted">Try:</span>
         <div id="chips"></div>

@@ -92,3 +92,24 @@ test("rejects things that aren't addresses", async () => {
   const r = await handleApi(new URL("http://x/api/check?mint=hello"), {});
   assert.equal(r.status, 400);
 });
+
+test("API responses include security headers and still never leak the key", async () => {
+  const r = await handleApi(new URL("http://x/api/check?mint=hello"), {});
+  assert.equal(r.status, 400);
+  assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(r.headers.get("x-frame-options"), "DENY");
+  assert.equal(r.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+  assert.match(r.headers.get("content-security-policy") || "", /frame-ancestors 'none'/);
+  assert.match(r.headers.get("content-security-policy") || "", /script-src 'self'/);
+  assert.equal(r.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+  assert.match(r.headers.get("permissions-policy") || "", /camera=\(\)/);
+  const body = await r.json();
+  assert.match(body.error, /32 to 44/);
+});
+
+test("rejects addresses that are the wrong length or not base58", async () => {
+  for (const mint of ["", "abc", "0".repeat(32), "O" + "1".repeat(32), "1".repeat(31), "1".repeat(45)]) {
+    const r = await handleApi(new URL(`http://x/api/check?mint=${encodeURIComponent(mint)}`), {});
+    assert.equal(r.status, 400, mint);
+  }
+});

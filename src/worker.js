@@ -9,11 +9,40 @@ import { rpcGetMint, parseMint, MINT_RE } from "./solana.js";
 import { buildReport } from "./verdict.js";
 import { SAMPLES } from "./samples/index.js";
 
+// Applied to every response (API and static assets). CSP is tight but allows
+// same-origin scripts/styles, data: favicon, and https: token logos.
+export const SECURITY_HEADERS = {
+  "content-security-policy": [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data: https:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "upgrade-insecure-requests",
+  ].join("; "),
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "x-frame-options": "DENY",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+};
+
+export function withSecurityHeaders(res) {
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) out.headers.set(k, v);
+  return out;
+}
+
 const json = (body, status = 200) =>
-  new Response(JSON.stringify(body), {
+  withSecurityHeaders(new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "access-control-allow-origin": "*" },
-  });
+  }));
 
 const isTrue = (v) => String(v || "").toLowerCase() === "true" || v === "1";
 
@@ -63,11 +92,16 @@ export async function handleApi(url, env = {}, fetchImpl = fetch) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method !== "GET") return json({ error: "Read-only API" }, 405);
+    const method = request.method;
     if (url.pathname.startsWith("/api/")) {
-      try { return await handleApi(url, env); }
-      catch (e) { return json({ error: "Something went wrong while checking. Please try again." }, 500); }
+      if (method !== "GET" && method !== "HEAD") return json({ error: "Read-only API" }, 405);
+      try {
+        const res = await handleApi(url, env);
+        if (method === "HEAD") return withSecurityHeaders(new Response(null, { status: res.status, headers: res.headers }));
+        return res;
+      } catch (e) { return json({ error: "Something went wrong while checking. Please try again." }, 500); }
     }
-    return env.ASSETS.fetch(request);
+    if (method !== "GET" && method !== "HEAD") return json({ error: "Read-only API" }, 405);
+    return withSecurityHeaders(await env.ASSETS.fetch(request));
   },
 };

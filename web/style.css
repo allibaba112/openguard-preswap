@@ -15,6 +15,7 @@ main { max-width:880px; margin:0 auto; padding:0 24px 40px; }
 .hero h1 { font-size:34px; line-height:1.15; margin:28px 0 8px; }
 .lead { color:var(--muted); margin:0 0 20px; max-width:620px; }
 form { display:flex; gap:10px; }
+.trust { margin:8px 0 0; }
 input#mint { flex:1; min-width:0; padding:14px 16px; border-radius:12px; border:1px solid var(--line); background:var(--panel); color:var(--text); font:15px ui-monospace, SFMono-Regular, Menlo, monospace; }
 input#mint:focus { outline:2px solid var(--gold); outline-offset:1px; }
 button { padding:14px 22px; border-radius:12px; border:0; background:var(--gold); color:#111; font-weight:700; font-size:15px; cursor:pointer; }
@@ -40,6 +41,7 @@ button:disabled { opacity:.6; cursor:wait; }
 .verdict h2 { margin:2px 0 2px; font-size:24px; }
 .tokenrow { display:flex; flex-wrap:wrap; gap:18px; align-items:center; margin:20px 0 6px; padding:14px; border:1px solid var(--line); border-radius:12px; }
 .tokenrow img { width:36px; height:36px; border-radius:50%; background:#222; }
+.tokenrow-meta { flex:1; min-width:200px; }
 .tokenrow .name { font-weight:700; } .tokenrow .addr { font:12px ui-monospace, monospace; color:var(--muted); word-break:break-all; }
 .stat { display:flex; flex-direction:column; } .stat b { font-size:15px; } .stat span { font-size:12px; color:var(--muted); }
 h3 { margin:22px 0 8px; font-size:15px; color:var(--muted); text-transform:uppercase; letter-spacing:1px; }

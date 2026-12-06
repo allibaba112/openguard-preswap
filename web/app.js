@@ -1,6 +1,9 @@
 const API = (window.OPENGUARD_API_BASE || "").replace(/\/$/, "");
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Same rule as the Worker (src/solana.js): Solana base58, 32–44 characters.
+const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const MINT_HINT = "That doesn't look like a Solana token address. It should be 32 to 44 letters and numbers.";
 const usd = (n) => {
   if (n === null || n === undefined || Number.isNaN(n)) return "–";
   const a = Math.abs(n);
@@ -19,6 +22,52 @@ const MODE_TEXT = {
 };
 let forcedSample = false;
 let samples = [];
+let runId = 0;
+
+function mintFromUrl() {
+  return (new URLSearchParams(location.search).get("mint") || "").trim();
+}
+function sampleWanted() {
+  return forcedSample || $("useSample").checked;
+}
+function sampleFromUrl() {
+  return new URLSearchParams(location.search).get("sample") === "1";
+}
+
+// Keep the address bar in sync with the current check. New checks push a history
+// entry so Back/Forward work; clearing the input uses replaceState, as requested.
+function syncUrl({ mint, sample, push }) {
+  const q = new URLSearchParams();
+  if (mint) q.set("mint", mint);
+  if (sample) q.set("sample", "1");
+  const next = q.toString() ? `${location.pathname}?${q}` : (location.pathname || "/");
+  const current = `${location.pathname}${location.search}`;
+  const state = { mint: mint || "", sample: !!sample };
+  if (push && current !== next) history.pushState(state, "", next);
+  else history.replaceState(state, "", next);
+}
+
+function hideResult() {
+  const res = $("result");
+  res.hidden = true;
+  res.className = "result";
+  $("sampleBanner").hidden = true;
+  $("sampleBanner").innerHTML = "";
+  $("tokenrow").innerHTML = "";
+  $("checks").innerHTML = "";
+  $("details").innerHTML = "";
+  $("headline").textContent = "";
+  $("vlabel").textContent = "";
+  $("vsub").textContent = "";
+  $("status").hidden = true;
+  $("status").innerHTML = "";
+}
+
+function clearCheck() {
+  runId += 1;
+  hideResult();
+  syncUrl({ mint: "", sample: sampleWanted(), push: false });
+}
 
 async function init() {
   try {
@@ -31,9 +80,22 @@ async function init() {
   $("chips").innerHTML = samples.map((s) => `<button class="chip" data-mint="${esc(s.mint)}">${esc(s.label.split(":")[0])}</button>`).join("");
   $("chips").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) { $("mint").value = b.dataset.mint; run(); } });
   $("form").addEventListener("submit", (e) => { e.preventDefault(); run(); });
-  const q = new URLSearchParams(location.search);
-  if (q.get("sample") === "1") $("useSample").checked = true;
-  if (q.get("mint")) { $("mint").value = q.get("mint"); run(); }
+  $("mint").addEventListener("input", () => {
+    const v = $("mint").value.trim();
+    if (!v) { clearCheck(); return; }
+    if (v !== mintFromUrl()) {
+      runId += 1;
+      hideResult();
+    }
+  });
+  window.addEventListener("popstate", () => {
+    const mint = mintFromUrl();
+    if (!forcedSample) $("useSample").checked = sampleFromUrl();
+    if (mint) { $("mint").value = mint; run({ fromHistory: true }); }
+    else { $("mint").value = ""; runId += 1; hideResult(); }
+  });
+  if (!forcedSample && sampleFromUrl()) $("useSample").checked = true;
+  if (mintFromUrl()) { $("mint").value = mintFromUrl(); run({ fromHistory: true }); }
 }
 
 function setPill(mode) {
@@ -45,17 +107,29 @@ function setPill(mode) {
 
 function showStatus(html, err = false) { const s = $("status"); s.innerHTML = html; s.className = `status${err ? " err" : ""}`; s.hidden = false; }
 
-async function run() {
+async function run({ fromHistory = false } = {}) {
   const mint = $("mint").value.trim();
-  if (!mint) return;
-  const sample = forcedSample || $("useSample").checked;
-  const q = new URLSearchParams({ mint }); if (sample) q.set("sample", "1");
-  history.replaceState(null, "", `?${q}`);
-  $("go").disabled = true; $("result").hidden = true;
+  if (!mint) { clearCheck(); return; }
+  if (!MINT_RE.test(mint)) {
+    runId += 1;
+    hideResult();
+    showStatus(esc(MINT_HINT), true);
+    return;
+  }
+  const sample = sampleWanted();
+  if (!fromHistory) {
+    const alreadyShowing = mintFromUrl() === mint && sampleFromUrl() === !!sample;
+    syncUrl({ mint, sample, push: !alreadyShowing });
+  }
+  const id = ++runId;
+  $("go").disabled = true;
+  hideResult();
   showStatus(sample ? "Loading recorded sample…" : "Reading Solana and CoinGecko…");
   try {
+    const q = new URLSearchParams({ mint }); if (sample) q.set("sample", "1");
     const r = await fetch(`${API}/api/check?${q}`);
     const data = await r.json();
+    if (id !== runId) return;
     if (!r.ok) {
       const canSample = !sample && samples.some((s) => s.mint === mint);
       showStatus(esc(data.error || "Something went wrong.") + (canSample ? ` <button class="chip" id="trySample">Show the recorded sample instead</button>` : ""), true);
@@ -65,9 +139,12 @@ async function run() {
     $("status").hidden = true;
     render(data);
   } catch (e) {
+    if (id !== runId) return;
     console.error(e);
     showStatus("Couldn't reach the checker. Check your connection and try again.", true);
-  } finally { $("go").disabled = false; }
+  } finally {
+    if (id === runId) $("go").disabled = false;
+  }
 }
 
 function render(d) {
@@ -88,7 +165,7 @@ function render(d) {
   const t = d.token;
   $("tokenrow").innerHTML = `
     ${t.image ? `<img src="${esc(t.image)}" alt="" />` : ""}
-    <div style="flex:1;min-width:200px"><div class="name">${esc(t.name || "Unknown token")} ${t.symbol && t.symbol.toLowerCase() !== (t.name || "").toLowerCase() ? `<span class="muted">${esc(t.symbol)}</span>` : ""}</div><div class="addr">${esc(d.mint)}</div></div>
+    <div class="tokenrow-meta"><div class="name">${esc(t.name || "Unknown token")} ${t.symbol && t.symbol.toLowerCase() !== (t.name || "").toLowerCase() ? `<span class="muted">${esc(t.symbol)}</span>` : ""}</div><div class="addr">${esc(d.mint)}</div></div>
     <div class="stat"><b>${usd(t.priceUsd)}</b><span>Price</span></div>
     <div class="stat"><b>${usd(t.liquidityUsd)}</b><span>Liquidity</span></div>
     <div class="stat"><b>${usd(t.volume24hUsd)}</b><span>24h volume</span></div>
