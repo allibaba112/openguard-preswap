@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildReport, summariseTrades } from "../src/verdict.js";
 import { parseMint } from "../src/solana.js";
-import { cgConfig } from "../src/coingecko.js";
+import { cgConfig, fetchCoinGecko, mergePools, PATHS } from "../src/coingecko.js";
 import { handleApi } from "../src/worker.js";
 import { MAX_CHECKS_PER_WINDOW } from "../src/guard.js";
 import { SAMPLES } from "../src/samples/index.js";
@@ -177,4 +177,152 @@ test("per-IP limit is a friendly 429 and does not echo internals", async () => {
   const body = await last.json();
   assert.match(body.error, /Too many checks/);
   assert.equal(JSON.stringify(body).includes(ip), false);
+});
+
+const NOW = Date.parse("2026-12-06T15:00:00Z");
+const mkPool = (address, createdAt, reserve = "250000") => ({
+  type: "pool",
+  attributes: {
+    address,
+    name: `${address.slice(0, 4)} / USDC`,
+    reserve_in_usd: reserve,
+    pool_created_at: createdAt,
+    volume_usd: { h24: "10000" },
+    price_change_percentage: { h24: "0.1" },
+  },
+  relationships: { dex: { data: { id: "raydium" } } },
+});
+
+const mkCg = ({ pools, coinId = null, verified = false, marketCap = "1000", liq = "50000", holders = 100 }) => ({
+  token: {
+    data: { attributes: {
+      name: "Test", symbol: "TST", price_usd: "1",
+      market_cap_usd: marketCap, total_reserve_in_usd: liq,
+      volume_usd: { h24: "5000" },
+      coingecko_coin_id: coinId,
+    } },
+    included: pools,
+  },
+  info: { data: { attributes: {
+    name: "Test", symbol: "TST", gt_verified: verified,
+    holders: { count: holders, distribution_percentage: { top_10: "20" } },
+  } } },
+  pools,
+  trades: { data: [] },
+});
+
+const mintInfoOff = { exists: true, isMint: true, program: "spl-token", mintAuthority: null, freezeAuthority: null, extensions: [] };
+
+test("USDC-like token ages from the oldest pool, not a young top pool", () => {
+  const youngTop = mkPool("YoungTop111111111111111111111111111111111", "2026-12-05T05:48:22Z", "5925457165");
+  const younger = mkPool("Younger1111111111111111111111111111111111", "2026-12-06T06:40:04Z", "2779789701");
+  const oldHistory = mkPool("OldHist1111111111111111111111111111111111", "2024-11-07T22:38:00Z", "14000000");
+  const r = buildReport({
+    mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    mintInfo: mintInfoOff,
+    now: NOW,
+    cg: mkCg({
+      pools: [youngTop, younger, oldHistory],
+      coinId: "usd-coin",
+      verified: true,
+      marketCap: "69063685393",
+      liq: "303002311",
+      holders: 9680622,
+    }),
+  });
+  const ageCheck = r.checks.find((c) => c.id === "age");
+  assert.equal(ageCheck.sev, "ok");
+  assert.match(ageCheck.title, /Trading for /);
+  assert.doesNotMatch(ageCheck.title, /Very young|Brand new/i);
+  // Top (display) pools stay first; age still uses the older one further down the list.
+  assert.equal(r.pools[0].address, youngTop.attributes.address);
+});
+
+test("a genuinely new token with only a young pool is flagged", () => {
+  const fresh = mkPool("Fresh111111111111111111111111111111111111", "2026-12-06T05:00:00Z", "20000");
+  const r = buildReport({
+    mint: "14qAxqzXKKR7ykd7vdU8sLydotnrePgyttpPSJYsxd4R",
+    mintInfo: mintInfoOff,
+    now: NOW,
+    cg: mkCg({ pools: [fresh], marketCap: "8000", liq: "20000", holders: 80 }),
+  });
+  const ageCheck = r.checks.find((c) => c.id === "age");
+  assert.equal(ageCheck.sev, "bad");
+  assert.match(ageCheck.title, /Brand new \(/);
+  assert.equal(r.verdict, "red");
+});
+
+test("established token with only a young top-pool sample is Age unknown, not a false flag", () => {
+  const young = mkPool("YoungTop111111111111111111111111111111111", "2026-12-05T05:48:22Z", "5925457165");
+  const r = buildReport({
+    mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    mintInfo: mintInfoOff,
+    now: NOW,
+    cg: mkCg({
+      pools: [young],
+      coinId: "usd-coin",
+      verified: true,
+      marketCap: "69063685393",
+      liq: "303002311",
+      holders: 9680622,
+    }),
+  });
+  const ageCheck = r.checks.find((c) => c.id === "age");
+  assert.equal(ageCheck.sev, "unknown");
+  assert.equal(ageCheck.title, "Age unknown");
+  assert.doesNotMatch(ageCheck.title, /Very young|Brand new/i);
+  assert.equal(r.verdict, "green");
+});
+
+test("pools without a created date are Age unknown, not a young-token flag", () => {
+  const undated = mkPool("NoDate11111111111111111111111111111111111", null, "20000");
+  const r = buildReport({
+    mint: "x".padEnd(32, "1"),
+    mintInfo: mintInfoOff,
+    now: NOW,
+    cg: mkCg({ pools: [undated], marketCap: "8000", liq: "20000", holders: 80 }),
+  });
+  const ageCheck = r.checks.find((c) => c.id === "age");
+  assert.equal(ageCheck.sev, "unknown");
+  assert.equal(ageCheck.title, "Age unknown");
+});
+
+test("mergePools keeps top pools first and adds unique older ones", () => {
+  const top = [mkPool("Top11111111111111111111111111111111111111", "2026-12-06T00:00:00Z")];
+  const listed = [
+    mkPool("Top11111111111111111111111111111111111111", "2026-12-06T00:00:00Z"),
+    mkPool("Old11111111111111111111111111111111111111", "2024-01-01T00:00:00Z"),
+  ];
+  const merged = mergePools(top, listed);
+  assert.deepEqual(merged.map((p) => p.attributes.address), [
+    "Top11111111111111111111111111111111111111",
+    "Old11111111111111111111111111111111111111",
+  ]);
+});
+
+test("fetchCoinGecko asks for the volume-sorted pool list and ages from the oldest", async () => {
+  const young = mkPool("YoungTop111111111111111111111111111111111", "2026-12-05T05:48:22Z", "5925457165");
+  const old = mkPool("OldHist1111111111111111111111111111111111", "2024-11-07T22:38:00Z", "14000000");
+  const mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const seen = [];
+  const fakeFetch = async (url) => {
+    seen.push(url);
+    let body;
+    if (url.includes(`/tokens/${mint}/pools`)) body = { data: [old] };
+    else if (url.includes("/info")) body = { data: { attributes: { name: "USD Coin", symbol: "USDC", gt_verified: true, holders: { count: 9680622, distribution_percentage: { top_10: "38.7" } } } } };
+    else if (url.includes("/trades")) body = { data: [] };
+    else body = {
+      data: { attributes: { name: "USD Coin", symbol: "USDC", price_usd: "1", market_cap_usd: "69063685393", total_reserve_in_usd: "303002311", volume_usd: { h24: "1000" }, coingecko_coin_id: "usd-coin" } },
+      included: [young],
+    };
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  const cg = await fetchCoinGecko(mint, {}, fakeFetch);
+  assert.ok(seen.some((u) => u.includes(PATHS.tokenPools(mint).split("?")[0]) && u.includes("sort=h24_volume_usd_desc")));
+  assert.equal(cg.pools[0].attributes.address, young.attributes.address);
+  assert.ok(cg.pools.some((p) => p.attributes.address === old.attributes.address));
+  const r = buildReport({ mint, mintInfo: mintInfoOff, now: NOW, cg });
+  const ageCheck = r.checks.find((c) => c.id === "age");
+  assert.equal(ageCheck.sev, "ok");
+  assert.match(ageCheck.title, /Trading for /);
 });

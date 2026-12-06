@@ -87,10 +87,26 @@ async function getJson(cfg, path, fetchImpl) {
 export const PATHS = {
   token: (mint) => `/networks/${NETWORK}/tokens/${mint}?include=top_pools`,
   info: (mint) => `/networks/${NETWORK}/tokens/${mint}/info`,
+  // Volume-sorted list (up to 20). include=top_pools is often the newest
+  // high-reserve pools, which is a bad source of token age.
+  tokenPools: (mint) => `/networks/${NETWORK}/tokens/${mint}/pools?page=1&sort=h24_volume_usd_desc`,
   poolTrades: (pool) => `/networks/${NETWORK}/pools/${pool}/trades`,
   tokenTrades: (mint) => `/networks/${NETWORK}/tokens/${mint}/trades`, // Analyst+
   topHolders: (mint) => `/networks/${NETWORK}/tokens/${mint}/top_holders?holders=10`, // Analyst+
 };
+
+// Top pools first (for trades and the display list), then any extra unique pools.
+export function mergePools(topPools, listed) {
+  const out = [];
+  const seen = new Set();
+  for (const p of [...(topPools || []), ...(listed || [])]) {
+    const addr = p?.attributes?.address;
+    if (!addr || seen.has(addr)) continue;
+    seen.add(addr);
+    out.push(p);
+  }
+  return out;
+}
 
 // Fetch everything the verdict needs. Returns raw-ish responses plus a list of
 // endpoints that were called and whether each succeeded.
@@ -108,13 +124,16 @@ export async function fetchCoinGecko(mint, env = {}, fetchImpl = fetch) {
     }
   };
 
-  const [token, info, holders] = await Promise.all([
+  const [token, info, holders, listedPools] = await Promise.all([
     call("token", PATHS.token(mint)),
     call("info", PATHS.info(mint)),
     cfg.paid ? call("top_holders", PATHS.topHolders(mint)) : Promise.resolve(null),
+    call("token_pools", PATHS.tokenPools(mint)),
   ]);
 
-  const pools = (token?.included || []).filter((x) => x.type === "pool");
+  const topPools = (token?.included || []).filter((x) => x.type === "pool");
+  const morePools = Array.isArray(listedPools?.data) ? listedPools.data.filter((x) => x.type === "pool" || !x.type) : [];
+  const pools = mergePools(topPools, morePools);
   let trades = null;
   if (cfg.paid) trades = await call("token_trades", PATHS.tokenTrades(mint));
   if (!trades && pools[0]) trades = await call("pool_trades", PATHS.poolTrades(pools[0].attributes.address));
