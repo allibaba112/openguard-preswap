@@ -7,7 +7,7 @@ Someone sends you a "hot new token" link. Before you swap, OpenGuard checks who 
 It's built for people new to crypto: no wallet connection, no charts, no jargon. It's read-only and never asks you to sign anything.
 
 - **Live demo:** https://openguard-preswap.allibaba112.workers.dev
-- **Demo video (≤ 3 min):** _TODO_
+- **Demo video (≤ 3 min):** [Watch on X](https://x.com/ayuba_alli/status/2129514814934589448)
 - **Track:** Long Tail: Consumer Apps with CoinGecko Data (Superteam × CoinGecko API)
 
 | Home | Green: Jupiter (live data) |
@@ -63,7 +63,7 @@ It also rejects addresses that aren't token mints (for example a wallet or progr
 Requirements: Node.js 20+.
 
 ```bash
-git clone <this repo> && cd openguard-preswap
+git clone https://github.com/allibaba112/openguard-preswap.git && cd openguard-preswap
 npm install
 cp .env.example .dev.vars     # optional: add CG_API_KEY and set CG_API_PLAN
 npm run dev                    # http://localhost:8787  (plain Node server, same code as the Worker)
