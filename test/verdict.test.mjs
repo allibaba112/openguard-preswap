@@ -4,6 +4,7 @@ import { buildReport, summariseTrades } from "../src/verdict.js";
 import { parseMint } from "../src/solana.js";
 import { cgConfig } from "../src/coingecko.js";
 import { handleApi } from "../src/worker.js";
+import { MAX_CHECKS_PER_WINDOW } from "../src/guard.js";
 import { SAMPLES } from "../src/samples/index.js";
 
 const JUP = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
@@ -112,4 +113,68 @@ test("rejects addresses that are the wrong length or not base58", async () => {
     const r = await handleApi(new URL(`http://x/api/check?mint=${encodeURIComponent(mint)}`), {});
     assert.equal(r.status, 400, mint);
   }
+});
+
+test("https pages keep HSTS and a CSP that blocks inline scripts", async () => {
+  const r = await handleApi(new URL("https://openguard.example/api/check?mint=hello"), {});
+  const csp = r.headers.get("content-security-policy") || "";
+  assert.match(csp, /upgrade-insecure-requests/);
+  assert.match(csp, /script-src 'self'/);
+  assert.match(csp, /script-src-attr 'none'/);
+  assert.match(csp, /frame-src 'none'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
+  assert.match(r.headers.get("permissions-policy") || "", /clipboard-write=\(self\)/);
+  assert.match(r.headers.get("permissions-policy") || "", /camera=\(\)/);
+  assert.equal(r.headers.get("x-frame-options"), "DENY");
+  assert.equal(r.headers.get("cross-origin-opener-policy"), "same-origin");
+});
+
+test("plain http responses omit upgrade-insecure-requests so local dev still loads", async () => {
+  const r = await handleApi(new URL("http://127.0.0.1:8787/api/check?mint=hello"), {});
+  assert.doesNotMatch(r.headers.get("content-security-policy") || "", /upgrade-insecure-requests/);
+});
+
+test("upstream failures and unsafe logo URLs never reach the client", async () => {
+  const secret = "super-secret-rpc-key";
+  const fakeFetch = async (url, opts = {}) => {
+    if (opts.method === "POST") throw new Error(`connect failed https://rpc.example/?api_key=${secret}`);
+    const name = "Bad\u0000Name";
+    if (String(url).includes("/info")) {
+      return new Response(JSON.stringify({ data: { attributes: { name, image: { small: "javascript:alert(1)" }, gt_score: 80 } } }), { status: 200 });
+    }
+    if (String(url).includes("/trades")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    return new Response(JSON.stringify({
+      data: { attributes: { name, symbol: "BAD", price_usd: "1", total_reserve_in_usd: "500000", volume_usd: { h24: "1000" }, image_url: "javascript:alert(1)" } },
+      included: [{ type: "pool", attributes: { address: "pool", name: "Pool", reserve_in_usd: "500000", pool_created_at: "2020-01-01T00:00:00Z", volume_usd: { h24: "10" }, price_change_percentage: { h24: "1" } }, relationships: { dex: { data: { id: "raydium" } } } }],
+    }), { status: 200 });
+  };
+  const mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const res = await handleApi(new URL(`https://openguard.example/api/check?mint=${mint}`), { CG_API_KEY: secret, CG_API_PLAN: "demo", SOLANA_RPC_RETRY_MS: "0" }, fakeFetch, { ip: "203.0.113.50" });
+  const text = await res.text();
+  assert.equal(res.status, 200);
+  assert.equal(text.includes(secret), false);
+  assert.equal(text.includes("rpc.example"), false);
+  assert.equal(text.includes("javascript:"), false);
+  assert.equal(text.includes("\\u0000"), false);
+  assert.equal(text.includes("\u0000"), false);
+  const body = JSON.parse(text);
+  assert.equal(body.rpcOk, false);
+  assert.equal("rpcError" in body, false);
+  assert.equal(body.token.image, null);
+  assert.equal(body.token.name, "BadName");
+  assert.equal(body.coingeckoCalls.some((c) => "path" in c), false);
+});
+
+test("per-IP limit is a friendly 429 and does not echo internals", async () => {
+  const ip = "203.0.113.77";
+  let last;
+  for (let i = 0; i < MAX_CHECKS_PER_WINDOW + 1; i++) {
+    last = await handleApi(new URL(`http://x/api/check?mint=${JUP}&sample=1`), {}, fetch, { ip });
+  }
+  assert.equal(last.status, 429);
+  assert.equal(last.headers.get("retry-after"), "60");
+  const body = await last.json();
+  assert.match(body.error, /Too many checks/);
+  assert.equal(JSON.stringify(body).includes(ip), false);
 });

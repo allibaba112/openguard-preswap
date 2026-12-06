@@ -10,6 +10,22 @@ directory = "./web"
 binding = "ASSETS"
 run_worker_first = true
 
+# Logs only. Traces stay off: a trace of the CoinGecko subrequest could record
+# the x-cg-pro-api-key header. Query strings are redacted so mints are not stored.
+# This is included on the Workers free plan (no rate-limiting binding, no paid product).
+[observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+
+[observability.traces]
+enabled = false
+
 [vars]
 # "demo" for a free Demo key, "analyst" for the hackathon Analyst key.
 CG_API_PLAN = "analyst"

@@ -121,6 +121,7 @@ This is a new, standalone project started on 6 Dec 2026 during the hackathon (1â
 - A green light means no red flags were found, **not** that a token is safe. Not financial advice.
 - Holder concentration counts pools and exchange wallets as holders. The Analyst `top_holders` table shows labels where CoinGecko has them.
 - Keyless mode shares CoinGecko's public rate limit. If it's busy, you'll be asked to wait or view the sample.
+- Each isolate allows 30 checks a minute per IP (no paid Cloudflare rate-limit product). Repeated checks for the same token are cached for 60 seconds.
 
 ## Project layout
 

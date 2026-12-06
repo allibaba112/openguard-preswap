@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
-import { handleApi, SECURITY_HEADERS } from "../src/worker.js";
+import { handleApi, securityHeaders } from "../src/worker.js";
 
 const root = new URL("../web/", import.meta.url).pathname;
 const env = { ...process.env };
@@ -21,16 +21,20 @@ createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${port}`);
   try {
     if (url.pathname.startsWith("/api/")) {
-      const r = await handleApi(url, env);
+      const r = await handleApi(url, env, fetch, { ip: req.socket?.remoteAddress || "" });
       res.writeHead(r.status, Object.fromEntries(r.headers));
       return res.end(await r.text());
     }
     const p = normalize(join(root, url.pathname === "/" ? "index.html" : url.pathname));
-    if (!p.startsWith(root)) { res.writeHead(403, SECURITY_HEADERS); return res.end(); }
+    const headers = securityHeaders(url);
+    if (!p.startsWith(root)) { res.writeHead(403, headers); return res.end("Not found"); }
     const body = await readFile(p);
-    res.writeHead(200, { "content-type": types[extname(p)] || "application/octet-stream", ...SECURITY_HEADERS });
+    const type = types[extname(p)] || "application/octet-stream";
+    res.writeHead(200, { "content-type": type.includes("text/") || type.includes("javascript") ? `${type}; charset=utf-8` : type, ...headers });
     res.end(body);
   } catch (e) {
-    res.writeHead(e.code === "ENOENT" ? 404 : 500); res.end(String(e.code || "error"));
+    const status = e.code === "ENOENT" ? 404 : 500;
+    res.writeHead(status, { "content-type": "text/plain; charset=utf-8", ...securityHeaders(url) });
+    res.end(status === 404 ? "Not found" : "Something went wrong.");
   }
 }).listen(port, () => console.log(`OpenGuard Pre-Swap Check on http://localhost:${port} (CoinGecko mode: ${env.CG_API_KEY ? (env.CG_API_PLAN || "demo") : env.MOCK_MODE === "true" ? "sample" : "keyless"})`));
