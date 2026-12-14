@@ -14,7 +14,7 @@
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
-    "puppeteer-core": "^26.0.0",
-    "wrangler": "^4.171.0"
+    "puppeteer-core": "^26.1.0",
+    "wrangler": "^4.173.1"
   }
 }
